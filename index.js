@@ -12,6 +12,7 @@ const jobRoutes = require("./routes/jobRoutes");
 const questionRoutes = require("./routes/questionRoutes");
 
 const User = require("./models/User");
+const Application = require("./models/Application");
 const CommunityMessage = require("./models/CommunityMessage");
 const { startReminderCron } = require("./utils/reminderCron");
 
@@ -27,6 +28,94 @@ app.use("/api/auth", authRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/questions", questionRoutes);
+
+// One-Click Guest Demo Login for Recruiters
+app.post("/api/auth/demo-login", async (req, res) => {
+  try {
+    const demoEmail = "recruiter.demo@placementtracker.dev";
+    let demoUser = await User.findOne({ email: demoEmail });
+
+    if (!demoUser) {
+      demoUser = await User.create({
+        name: "Recruiter Guest",
+        email: demoEmail,
+        password: "DemoPassword@123",
+      });
+    }
+
+    // Check both 'user' and 'userId' fields to match your Application schema
+    const existingCount = await Application.countDocuments({
+      $or: [{ user: demoUser._id }, { userId: demoUser._id }],
+    });
+
+    if (existingCount === 0) {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+
+      const inThreeDays = new Date();
+      inThreeDays.setDate(inThreeDays.getDate() + 3);
+
+      const tenDaysAgo = new Date();
+      tenDaysAgo.setDate(tenDaysAgo.getDate() - 10);
+
+      await Application.insertMany([
+        {
+          user: demoUser._id,
+          userId: demoUser._id,
+          companyName: "Google",
+          role: "Software Engineer Intern",
+          status: "Interviewing",
+          appliedDate: tenDaysAgo,
+          interviewDate: tomorrow,
+          notes:
+            "Round 1 Technical (Graphs & Sliding Window) scheduled. Package: 1.2L/month stipend.",
+        },
+        {
+          user: demoUser._id,
+          userId: demoUser._id,
+          companyName: "Razorpay",
+          role: "Full Stack Developer Intern",
+          status: "Interviewing",
+          appliedDate: tenDaysAgo,
+          interviewDate: inThreeDays,
+          notes: "MERN stack machine coding round + API design discussion.",
+        },
+        {
+          user: demoUser._id,
+          userId: demoUser._id,
+          companyName: "Atlassian",
+          role: "Frontend Engineer Intern",
+          status: "Applied",
+          appliedDate: tenDaysAgo,
+          notes: "Applied via referral. Follow-up due on portal.",
+        },
+        {
+          user: demoUser._id,
+          userId: demoUser._id,
+          companyName: "TCS",
+          role: "System Engineer (Digital)",
+          status: "Selected",
+          appliedDate: tenDaysAgo,
+          notes: "Offer letter received! 7 LPA CTC.",
+        },
+      ]);
+    }
+
+    const token = jwt.sign(
+      { id: demoUser._id, name: demoUser.name, email: demoUser.email },
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    res.status(200).json({
+      token,
+      user: { id: demoUser._id, name: demoUser.name, email: demoUser.email },
+    });
+  } catch (error) {
+    console.error("Demo login error:", error.message);
+    res.status(500).json({ message: "Failed to start guest demo" });
+  }
+});
 
 // Health Check Route
 app.get("/", (req, res) => {
