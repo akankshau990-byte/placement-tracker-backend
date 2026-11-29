@@ -34,7 +34,6 @@ app.get("/", (req, res) => {
 });
 
 // Helper: Extract real user name & ID from JWT token
-// Helper: Extract real user name & ID from JWT token
 const getUserFromToken = async (token) => {
   try {
     if (!token) return null;
@@ -43,7 +42,6 @@ const getUserFromToken = async (token) => {
     const uid = decoded.id || decoded._id || decoded.userId || decoded.user?.id;
     if (!uid) return null;
 
-    // Fetch full user doc so we catch name, username, fullName, or email
     const user = await User.findById(uid).lean();
     if (!user) return { id: String(uid), name: "Student" };
 
@@ -62,6 +60,7 @@ const getUserFromToken = async (token) => {
     return null;
   }
 };
+
 // Get current logged-in user's real name & ID for Community Hub
 app.get("/api/community-user/me", async (req, res) => {
   const userInfo = await getUserFromToken(req.headers.authorization);
@@ -113,6 +112,24 @@ io.on("connection", (socket) => {
       io.to(room).emit("receive_message", savedMsg);
     } catch (error) {
       console.error("Socket send_message error:", error.message);
+    }
+  });
+
+  socket.on("delete_message", async (data) => {
+    try {
+      const { messageId, room, token } = data;
+      if (!messageId || !room) return;
+
+      const userInfo = await getUserFromToken(token);
+      if (!userInfo) return;
+
+      const msg = await CommunityMessage.findById(messageId);
+      if (msg && String(msg.senderId) === String(userInfo.id)) {
+        await CommunityMessage.findByIdAndDelete(messageId);
+        io.to(room).emit("message_deleted", messageId);
+      }
+    } catch (error) {
+      console.error("Socket delete_message error:", error.message);
     }
   });
 });
