@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   registerUser,
   loginUser,
+  sendRegisterOtp,
   getProfile,
   updatePassword,
   updateAvatar,
