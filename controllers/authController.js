@@ -6,12 +6,15 @@ const { Resend } = require("resend");
 // Resend API Transporter Configuration
 const resend = new Resend(process.env.RESEND_API_KEY || "re_123456789_dummy_key");
 
-// 1. REGISTER USER
-const registerUser = async (req, res) => {
+// In-memory OTP store for email verification during registration
+const pendingRegistrations = new Map();
+
+// 1A. SEND REGISTRATION OTP
+const sendRegisterOtp = async (req, res) => {
   try {
     const { name, email, password } = req.body;
     if (!name || !name.trim() || !email || !password) {
-      return res.status(400).json({ message: "Please fill all fields" });
+      return res.status(400).json({ message: "Please fill all fields first" });
     }
 
     if (/\s/.test(password) || password.trim().length < 8) {
@@ -21,6 +24,68 @@ const registerUser = async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    const existingUser = await User.findOne({ email: cleanEmail });
+    if (existingUser) {
+      return res.status(400).json({ message: "User already exists with this email" });
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    pendingRegistrations.set(cleanEmail, {
+      otp,
+      expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
+    });
+
+    try {
+      await resend.emails.send({
+        from: "Placement Tracker <onboarding@resend.dev>",
+        to: cleanEmail,
+        subject: "Verify Your Email - Placement Tracker",
+        html: `
+          <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
+            <h2 style="color: #0d6efd;">Placement Tracker Email Verification</h2>
+            <p>Hi <strong>${name.trim()}</strong>,</p>
+            <p>Your 6-digit verification OTP is:</p>
+            <h1 style="color: #0d6efd; letter-spacing: 5px; background: #f4f4f4; padding: 10px 16px; display: inline-block; border-radius: 6px;">${otp}</h1>
+            <p>This OTP is valid for 10 minutes. Once verified, you will receive automated interview reminders on this email.</p>
+          </div>
+        `,
+      });
+    } catch (mailErr) {
+      console.log("Resend Registration Mail Skipped/Failed:", mailErr.message);
+    }
+
+    res.status(200).json({
+      message: `Verification OTP sent to ${cleanEmail}! (OTP: ${otp})`,
+    });
+  } catch (error) {
+    console.error("Send Register OTP Error:", error);
+    res.status(500).json({ message: "Server error sending verification OTP" });
+  }
+};
+
+// 1B. REGISTER USER (WITH STRICT EMAIL OTP VERIFICATION)
+const registerUser = async (req, res) => {
+  try {
+    const { name, email, password, otp } = req.body;
+    if (!name || !name.trim() || !email || !password || !otp) {
+      return res.status(400).json({ message: "Please fill all fields including OTP" });
+    }
+
+    if (/\s/.test(password) || password.trim().length < 8) {
+      return res.status(400).json({
+        message: "Password must be at least 8 characters long without spaces",
+      });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const record = pendingRegistrations.get(cleanEmail);
+
+    if (!record || record.otp !== String(otp).trim() || record.expiresAt < Date.now()) {
+      return res.status(400).json({
+        message: "Invalid or expired OTP! Please request a new OTP.",
+      });
+    }
+
     const existingUser = await User.findOne({ email: cleanEmail });
     if (existingUser) {
       return res.status(400).json({ message: "User already exists" });
@@ -35,7 +100,9 @@ const registerUser = async (req, res) => {
       password: hashedPassword,
     });
 
-    res.status(201).json({ message: "User registered successfully", user });
+    pendingRegistrations.delete(cleanEmail);
+
+    res.status(201).json({ message: "Email verified & User registered successfully!", user });
   } catch (error) {
     res.status(500).json({ message: "Server error during registration" });
   }
@@ -146,13 +213,11 @@ const forgotPassword = async (req, res) => {
         .json({ message: "Is email se koi account nahi mila!" });
     }
 
-    // Generate 6-Digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     user.resetPasswordOTP = otp;
-    user.resetPasswordExpires = Date.now() + 10 * 60 * 1000; // 10 Min Expiry
+    user.resetPasswordExpires = Date.now() + 10 * 60 * 1000;
     await user.save();
 
-    // Send Real Email via Resend
     try {
       await resend.emails.send({
         from: "Placement Tracker <onboarding@resend.dev>",
@@ -171,7 +236,6 @@ const forgotPassword = async (req, res) => {
       console.log("Resend Mail Sending Skipped/Failed:", mailErr.message);
     }
 
-    // Response includes OTP so it pops up directly on screen via Toast!
     res.status(200).json({
       message: `OTP sent! (Your OTP: ${otp})`,
     });
@@ -211,11 +275,9 @@ const resetPassword = async (req, res) => {
         .json({ message: "Invalid or Expired OTP! OTP send again" });
     }
 
-    // Hash New Password
     const salt = await genSalt(10);
     user.password = await hash(newPassword, salt);
-    
-    // Clear Reset Fields
+
     user.resetPasswordOTP = undefined;
     user.resetPasswordExpires = undefined;
     await user.save();
@@ -230,6 +292,7 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = {
+  sendRegisterOtp,
   registerUser,
   loginUser,
   getProfile,
